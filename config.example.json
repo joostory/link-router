@@ -1,0 +1,58 @@
+{
+  "defaultBrowser": "Safari",
+  "defaultProfile": "",
+  "localFileRules": [
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "keyword": "GlobalProtect",
+      "profile": "Profile 1"
+    },
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "keyword": "PaloAltoNetworks",
+      "profile": "Profile 1"
+    },
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "keyword": "SAMLRequest",
+      "profile": "Profile 1"
+    }
+  ],
+  "routingRules": [
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "pattern": "company.atlassian.net",
+      "profile": "Profile 1"
+    },
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "pattern": "*.corp.example.com",
+      "profile": "Profile 1"
+    },
+    {
+      "browser": "Google Chrome",
+      "enabled": true,
+      "pattern": "github.com/my-org",
+      "profile": "Profile 1"
+    },
+    {
+      "browser": "Whale",
+      "enabled": true,
+      "pattern": "naver.com",
+      "profile": ""
+    }
+  ],
+  "sourceAppRules": [
+    {
+      "app": "Slack",
+      "browser": "Google Chrome",
+      "enabled": true,
+      "profile": "Profile 1"
+    }
+  ]
+}

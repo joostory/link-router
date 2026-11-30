@@ -1,3 +1,4 @@
 dist/
 config.local.applescript
+config.local.json
 .DS_Store

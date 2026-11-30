@@ -1,77 +1,105 @@
 # LinkRouter
 
-외부 앱(Slack, 메신저, 터미널, VPN 등)에서 링크를 클릭할 때 **출처 앱**이나 **URL 패턴**에 따라 **Google Chrome의 특정 프로필** 또는 **다른 브라우저(Firefox, Safari, Whale 등)**로 자동 라우팅해 주는 macOS 전용 경량 `.app` 번들입니다.
+외부 앱(Slack, 메신저, 터미널, VPN 등)에서 링크를 클릭할 때 **출처 앱**이나 **URL 패턴**에 따라 **Google Chrome의 특정 프로필** 또는 **다른 브라우저(Firefox, Safari, Whale 등)**로 자동 라우팅해 주는 macOS 전용 경량 네이티브 `.app` 번들입니다.
 
 ## 주요 기능
 
+- **네이티브 설정 UI**: `LinkRouter.app`을 직접 실행하면 macOS 설정 창이 열리며, **재빌드 없이** 모든 규칙을 추가·수정·삭제·순서 변경하고 즉시 반영할 수 있습니다.
+- **브라우저 및 Chromium 프로필 자동 감지**: 설치된 브라우저 목록과 Chrome / Edge / Brave / Whale / Vivaldi / Arc 등의 프로필 이름(`Default`, `Profile 1` 등)을 자동으로 불러와 드롭다운으로 선택할 수 있습니다.
 - **출처 앱 기반 라우팅 (`sourceAppRules`)**: `lsappinfo`로 링크를 클릭한 직전 활성 앱을 판별합니다. Google Drive/Docs처럼 난수 URL을 쓰는 링크도 사내 메신저에서 클릭하면 업무용 브라우저로, 개인 앱에서 클릭하면 개인 브라우저로 분리할 수 있습니다. (별도 손쉬운 사용/자동화 권한 불필요)
 - **URL 패턴 라우팅 (`routingRules`)**: 정확한 도메인, 서브도메인 와일드카드(`*.corp.example.com`), 경로 포함 패턴(`github.com/my-org`)을 지원합니다.
-- **Chrome 프로필 지정**: `open -na 'Google Chrome' --args --profile-directory=...`로 이미 실행 중인 Chrome과 무관하게 지정 프로필로 엽니다.
 - **로컬 HTML / VPN SAML 지원 (`localFileRules`)**: GlobalProtect 같은 VPN 클라이언트가 SAML 로그인 시 임시 `.html` 파일을 여는 경우에도 경로 및 내용을 검사해 지정 브라우저로 라우팅합니다.
-- **개인 설정 분리**: 개인/사내 도메인 규칙은 `.gitignore`에 등록된 `config.local.applescript`에서 관리해 안전하게 Git으로 관리할 수 있습니다.
+- **규칙 테스트**: 설정 창 내 **규칙 테스트** 탭에서 URL과 출처 앱을 입력해 어느 브라우저로 열릴지 미리 검증할 수 있습니다.
 
 ## 디렉토리 구조
 
 ```text
 link-router/
 ├── README.md
-├── config.example.applescript   # 공개용 예시 설정
-├── config.local.applescript     # 개인/사내 실제 설정 (.gitignore 대상)
+├── config.example.json          # 공개용 예시 설정
 ├── src/
-│   └── router.applescript       # 핵심 라우팅 엔진
+│   ├── Models.swift             # 설정 모델 및 JSON 저장소
+│   ├── BrowserDetector.swift    # 설치된 브라우저 및 Chromium 프로필 자동 감지
+│   ├── RouterEngine.swift       # 출처 앱 / URL / 로컬 파일 라우팅 엔진
+│   ├── SettingsView.swift       # SwiftUI 네이티브 설정 창 UI
+│   └── main.swift               # AppKit 진입점 및 URL/파일 이벤트 핸들러
 └── scripts/
-    └── build.sh                 # 설정 결합 -> 컴파일 -> Info.plist 수정 -> /Applications 배포 -> lsregister
+    └── build.sh                 # swiftc 컴파일 -> .app 번들 조립 -> /Applications 배포 -> lsregister
 ```
 
 ## 빠른 시작
 
-### 1. 개인 설정 파일 생성
-
-```bash
-cp config.example.applescript config.local.applescript
-```
-
-`config.local.applescript`를 열어 본인 환경에 맞게 브라우저와 규칙을 수정합니다.
-
-### 2. 빌드 및 `/Applications` 배포
+### 1. 빌드 및 `/Applications` 배포
 
 ```bash
 ./scripts/build.sh
 ```
 
-- `config.local.applescript`가 존재하면 자동으로 해당 설정을 사용해 빌드합니다. (없으면 `config.example.applescript` 사용)
-- `/Applications`에 배포하지 않고 `dist/LinkRouter.app` 빌드만 확인하려면 `--build-only` 옵션을 사용하세요.
+- Xcode 프로젝트 없이 macOS 기본 `swiftc`만으로 경량 네이티브 앱(`dist/LinkRouter.app`)을 빌드하고 `/Applications/LinkRouter.app`에 배포합니다.
+- 최초 실행 시 설정 파일(`~/Library/Application Support/LinkRouter/config.json`)이 없으면 자동 생성되며, 기존 `config.local.applescript`가 있는 경우 자동으로 마이그레이션됩니다.
+- 배포 없이 빌드만 확인하려면 `./scripts/build.sh --build-only`를 사용하세요.
 
-### 3. 기본 웹 브라우저로 등록
+### 2. 기본 웹 브라우저로 등록
 
-1. macOS **시스템 설정**을 엽니다. (이미 열려 있었다면 `⌘Q`로 종료 후 다시 열어주세요.)
+1. macOS **시스템 설정**을 엽니다. (또는 LinkRouter 설정 창 > **일반** > **시스템 설정 열기** 버튼 클릭)
 2. **데스크탑 및 Dock** > **기본 웹 브라우저**에서 **LinkRouter**를 선택합니다.
 
-## 규칙 설정 가이드 (`config.local.applescript`)
+### 3. 설정 UI에서 규칙 편집
 
-```applescript
--- 1. 일치하는 규칙이 없을 때 사용할 기본 브라우저
-property defaultBrowser : "Safari"
-property defaultProfile : ""
+`/Applications/LinkRouter.app`을 직접 실행하면 네이티브 설정 창이 열립니다.
 
--- 2. 출처 앱 라우팅 규칙 (해당 앱에서 연 모든 링크에 최우선 적용)
-property sourceAppRules : { ¬
-	{app:"Slack", browser:"Google Chrome", profile:"Profile 1"} ¬
-}
+- **일반**: 기본 브라우저 등록 상태 확인, 기본 브라우저/프로필 설정, `config.json` 위치 열기
+- **출처 앱 규칙 (1순위)**: 특정 앱에서 클릭한 링크를 지정 브라우저/프로필로 라우팅
+- **URL 규칙 (2순위)**: 도메인, `*.서브도메인`, `도메인/경로` 패턴 매칭 (위에서부터 우선 적용)
+- **로컬 HTML 규칙**: 임시 `.html` 파일 경로/내용 키워드 매칭
+- **규칙 테스트**: URL 및 출처 앱을 입력해 매칭 결과 미리 확인
 
--- 3. URL 라우팅 규칙 목록 (위에서부터 우선 적용)
-property routingRules : { ¬
-	{pattern:"company.atlassian.net", browser:"Google Chrome", profile:"Profile 1"}, ¬
-	{pattern:"*.corp.example.com", browser:"Google Chrome", profile:"Profile 1"}, ¬
-	{pattern:"github.com/my-org", browser:"Google Chrome", profile:"Profile 1"}, ¬
-	{pattern:"naver.com", browser:"Whale", profile:""} ¬
-}
+설정 창에서 변경한 내용은 `~/Library/Application Support/LinkRouter/config.json`에 즉시 저장되며, **재빌드 없이 다음 링크 클릭부터 바로 적용**됩니다.
 
--- 4. 로컬 임시 HTML 파일 규칙 (VPN SAML 로그인 등)
-property localFileRules : { ¬
-	{keyword:"GlobalProtect", browser:"Google Chrome", profile:"Profile 1"}, ¬
-	{keyword:"PaloAltoNetworks", browser:"Google Chrome", profile:"Profile 1"}, ¬
-	{keyword:"SAMLRequest", browser:"Google Chrome", profile:"Profile 1"} ¬
+## JSON 설정 구조 (`~/Library/Application Support/LinkRouter/config.json`)
+
+UI 대신 JSON 파일을 직접 편집할 수도 있습니다. (`config.example.json` 참고)
+
+```json
+{
+  "defaultBrowser": "Safari",
+  "defaultProfile": "",
+  "sourceAppRules": [
+    {
+      "app": "Slack",
+      "browser": "Google Chrome",
+      "profile": "Profile 1",
+      "enabled": true
+    }
+  ],
+  "routingRules": [
+    {
+      "pattern": "company.atlassian.net",
+      "browser": "Google Chrome",
+      "profile": "Profile 1",
+      "enabled": true
+    },
+    {
+      "pattern": "*.corp.example.com",
+      "browser": "Google Chrome",
+      "profile": "Profile 1",
+      "enabled": true
+    },
+    {
+      "pattern": "github.com/my-org",
+      "browser": "Google Chrome",
+      "profile": "Profile 1",
+      "enabled": true
+    }
+  ],
+  "localFileRules": [
+    {
+      "keyword": "GlobalProtect",
+      "browser": "Google Chrome",
+      "profile": "Profile 1",
+      "enabled": true
+    }
+  ]
 }
 ```
 
@@ -82,29 +110,15 @@ property localFileRules : { ¬
   - 와일드카드 (`"*.corp.example.com"`): 모든 서브도메인 및 루트 도메인 매칭
   - 경로 포함 (`"github.com/my-org"`): URL 전체에서 부분 문자열 매칭
 - **`browser`**: `/Applications`에 설치된 브라우저 앱 이름 (`"Firefox"`, `"Google Chrome"`, `"Safari"`, `"Whale"`, `"Brave Browser"`, `"Arc"` 등)
-- **`profile`**: Chromium 계열 브라우저의 프로필 폴더명 (`"Default"`, `"Profile 1"` 등). Firefox/Safari 등 프로필 인자가 필요 없는 브라우저는 `""`로 비워둡니다.
-- AppleScript에서 여러 줄로 배열을 작성할 때는 줄 끝에 `¬` (`Option + Return`) 연속 문자를 유지해야 합니다.
-
-### Chrome 프로필 폴더명 확인 방법
-
-1. Chrome에서 해당 프로필 창을 열고 주소창에 `chrome://version`을 입력합니다.
-2. **프로필 경로(Profile Path)** 항목의 마지막 폴더명(예: `Default`, `Profile 1`, `Profile 2`)을 확인합니다.
-
-또는 터미널에서 전체 프로필 목록을 한 번에 확인할 수 있습니다.
-
-```bash
-python3 -c '
-import json, os
-p = os.path.expanduser("~/Library/Application Support/Google/Chrome/Local State")
-data = json.load(open(p))
-for k, v in data.get("profile", {}).get("info_cache", {}).items():
-    print(f"{k:12s} -> {v.get(\"name\")} ({v.get(\"user_name\", \"\")})")
-'
-```
+- **`profile`**: Chromium 계열 브라우저의 프로필 폴더명 (`"Default"`, `"Profile 1"` 등). 프로필 인자가 필요 없는 브라우저는 `""`로 비워둡니다.
 
 ## 테스트 방법
 
 ```bash
+# 설정 창 열기
+open /Applications/LinkRouter.app
+
+# URL 라우팅 테스트
 open -a /Applications/LinkRouter.app "https://company.atlassian.net"
 open -a /Applications/LinkRouter.app "https://github.com"
 ```
@@ -113,5 +127,5 @@ open -a /Applications/LinkRouter.app "https://github.com"
 
 - **기본 웹 브라우저 목록에 LinkRouter가 보이지 않는 경우**:
   `./scripts/build.sh`를 다시 실행해 `lsregister -f /Applications/LinkRouter.app`이 수행되었는지 확인한 뒤, 시스템 설정 앱을 완전히 종료(`⌘Q`)했다가 다시 열어보세요.
-- **규칙을 수정했는데 반영되지 않는 경우**:
-  `config.local.applescript` 저장 후 반드시 `./scripts/build.sh`로 재빌드 및 재배포해야 합니다.
+- **기존 `config.local.applescript`를 다시 가져오고 싶은 경우**:
+  `./scripts/build.sh --migrate`를 실행하면 `config.local.applescript` 내용으로 `config.json`을 다시 생성합니다.
