@@ -15,7 +15,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // Give macOS a brief window to deliver application(_:open:) if launched via URL/file
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.30) { [weak self] in
             guard let self else { return }
             if !self.didReceiveOpenEvent {
                 self.showSettingsWindow()
@@ -29,28 +29,36 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         // Always load the latest saved config from disk
         let config = ConfigStore.loadOrCreate(at: store.configURL)
+        let group = DispatchGroup()
 
         for url in urls {
+            group.enter()
             if url.isFileURL {
                 let path = url.path
                 let decision = RouterEngine.routeLocalFile(path, config: config)
-                RouterEngine.openTarget(path, browser: decision.browser, profile: decision.profile)
+                RouterEngine.openTarget(path, browser: decision.browser, profile: decision.profile) {
+                    group.leave()
+                }
             } else {
                 let urlString = url.absoluteString
                 let decision = RouterEngine.routeURL(urlString, config: config)
-                RouterEngine.openTarget(urlString, browser: decision.browser, profile: decision.profile)
+                RouterEngine.openTarget(urlString, browser: decision.browser, profile: decision.profile) {
+                    group.leave()
+                }
             }
         }
 
-        // If launched solely for routing (settings window is not open), exit cleanly
+        // If launched solely for routing (settings window is not open), exit cleanly after browser activation
         if settingsWindow?.isVisible != true {
-            let workItem = DispatchWorkItem {
-                if self.settingsWindow?.isVisible != true {
+            let workItem = DispatchWorkItem { [weak self] in
+                if self?.settingsWindow?.isVisible != true {
                     NSApp.terminate(nil)
                 }
             }
             pendingTerminateWorkItem = workItem
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+            group.notify(queue: .main) {
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: workItem)
+            }
         }
     }
 

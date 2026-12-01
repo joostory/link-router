@@ -122,6 +122,8 @@ cat > "${INFO_PLIST}" <<EOF
 	<string>${APP_BUILD}</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>${MIN_MACOS}</string>
+	<key>LSUIElement</key>
+	<true/>
 	<key>NSHighResolutionCapable</key>
 	<true/>
 	<key>CFBundleURLTypes</key>

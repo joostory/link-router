@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 
 struct RouteDecision: Equatable {
@@ -94,22 +95,215 @@ enum RouterEngine {
 
     // MARK: - Open Browser
 
-    static func openTarget(_ target: String, browser: String, profile: String) {
+    static func openTarget(_ target: String, browser: String, profile: String, completion: (() -> Void)? = nil) {
         let targetBrowser = browser.trimmingCharacters(in: .whitespaces).isEmpty ? "Safari" : browser
         let targetProfile = profile.trimmingCharacters(in: .whitespaces)
+        let appURL = resolveApplicationURL(for: targetBrowser)
 
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
         if !targetProfile.isEmpty {
-            process.arguments = ["-na", targetBrowser, "--args", "--profile-directory=\(targetProfile)", target]
-        } else {
-            process.arguments = ["-a", targetBrowser, target]
+            openWithProfile(
+                target: target,
+                targetBrowser: targetBrowser,
+                targetProfile: targetProfile,
+                appURL: appURL,
+                completion: completion
+            )
+            return
         }
 
+        if let appURL, let targetURL = makeTargetURL(from: target) {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            NSWorkspace.shared.open([targetURL], withApplicationAt: appURL, configuration: config) { runningApp, error in
+                DispatchQueue.main.async {
+                    if let error {
+                        NSLog("LinkRouter: NSWorkspace open failed for '%@': %@", targetBrowser, error.localizedDescription)
+                        fallbackOpen(arguments: ["-a", targetBrowser, target])
+                    } else if let runningApp {
+                        activateRunningApplication(runningApp, appURL: nil)
+                    }
+                    completion?()
+                }
+            }
+            return
+        }
+
+        fallbackOpen(arguments: ["-a", targetBrowser, target])
+        if let appURL, let runningApp = findRunningApplication(appURL: appURL, browserName: targetBrowser) {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                activateRunningApplication(runningApp, appURL: appURL)
+                completion?()
+            }
+        } else {
+            DispatchQueue.main.async { completion?() }
+        }
+    }
+
+    private static func openWithProfile(
+        target: String,
+        targetBrowser: String,
+        targetProfile: String,
+        appURL: URL?,
+        completion: (() -> Void)?
+    ) {
+        let profileArg = "--profile-directory=\(targetProfile)"
+        let runningApp = findRunningApplication(appURL: appURL, browserName: targetBrowser)
+
+        // When the browser is already running, invoke its executable directly instead of `open -na`
+        // so macOS does not spawn a duplicate Dock/WindowServer app instance that flashes and steals focus.
+        if let runningApp,
+           let bundleURL = appURL ?? runningApp.bundleURL,
+           let executableURL = Bundle(url: bundleURL)?.executableURL {
+            let process = Process()
+            process.executableURL = executableURL
+            process.arguments = [profileArg, target]
+            process.standardOutput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+
+            var didFinish = false
+            let finishAndActivate: () -> Void = {
+                DispatchQueue.main.async {
+                    guard !didFinish else { return }
+                    didFinish = true
+                    // Brief delay lets Chromium finish selecting/raising the target profile window before activation
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) {
+                        activateRunningApplication(runningApp, appURL: bundleURL)
+                        completion?()
+                    }
+                }
+            }
+
+            process.terminationHandler = { _ in
+                finishAndActivate()
+            }
+
+            do {
+                try process.run()
+                // Safety fallback if the helper process takes longer than expected to exit
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
+                    finishAndActivate()
+                }
+                return
+            } catch {
+                NSLog("LinkRouter: Direct executable launch failed for '%@': %@", targetBrowser, error.localizedDescription)
+            }
+        }
+
+        // Cold launch (browser not running yet): launch cleanly via LaunchServices with profile arguments
+        if let appURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            config.arguments = [profileArg, target]
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config) { launchedApp, error in
+                DispatchQueue.main.async {
+                    if let error {
+                        NSLog("LinkRouter: NSWorkspace openApplication failed for '%@': %@", targetBrowser, error.localizedDescription)
+                        fallbackOpen(arguments: ["-na", targetBrowser, "--args", profileArg, target])
+                    } else if let launchedApp {
+                        activateRunningApplication(launchedApp, appURL: nil)
+                    }
+                    completion?()
+                }
+            }
+            return
+        }
+
+        fallbackOpen(arguments: ["-na", targetBrowser, "--args", profileArg, target])
+        DispatchQueue.main.async { completion?() }
+    }
+
+    private static func fallbackOpen(arguments: [String]) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/open")
+        process.arguments = arguments
         do {
             try process.run()
         } catch {
-            NSLog("LinkRouter: Failed to launch browser '%@': %@", targetBrowser, error.localizedDescription)
+            NSLog("LinkRouter: Failed to run /usr/bin/open %@: %@", arguments.joined(separator: " "), error.localizedDescription)
+        }
+    }
+
+    private static func makeTargetURL(from target: String) -> URL? {
+        if target.hasPrefix("/") {
+            return URL(fileURLWithPath: target)
+        }
+        return URL(string: target)
+    }
+
+    private static func resolveApplicationURL(for browser: String) -> URL? {
+        let fm = FileManager.default
+        if browser.hasPrefix("/"), fm.fileExists(atPath: browser) {
+            return URL(fileURLWithPath: browser)
+        }
+
+        let appFileName = browser.hasSuffix(".app") ? browser : "\(browser).app"
+        let searchDirs = [
+            "/Applications",
+            "/System/Applications",
+            (NSHomeDirectory() as NSString).appendingPathComponent("Applications"),
+            "/Applications/Utilities"
+        ]
+        for dir in searchDirs {
+            let candidate = (dir as NSString).appendingPathComponent(appFileName)
+            if fm.fileExists(atPath: candidate) {
+                return URL(fileURLWithPath: candidate)
+            }
+        }
+
+        if let byBundleID = NSWorkspace.shared.urlForApplication(withBundleIdentifier: browser) {
+            return byBundleID
+        }
+
+        if let running = NSWorkspace.shared.runningApplications.first(where: { app in
+            matchesBrowserName(app: app, browserName: browser)
+        }) {
+            return running.bundleURL
+        }
+
+        return nil
+    }
+
+    private static func findRunningApplication(appURL: URL?, browserName: String) -> NSRunningApplication? {
+        if let appURL, let bundleID = Bundle(url: appURL)?.bundleIdentifier {
+            if let match = NSRunningApplication.runningApplications(withBundleIdentifier: bundleID).first(where: { !$0.isTerminated }) {
+                return match
+            }
+        }
+
+        return NSWorkspace.shared.runningApplications.first { app in
+            !app.isTerminated && matchesBrowserName(app: app, browserName: browserName)
+        }
+    }
+
+    private static func matchesBrowserName(app: NSRunningApplication, browserName: String) -> Bool {
+        let normalized = browserName.hasSuffix(".app") ? String(browserName.dropLast(4)) : browserName
+        if let localized = app.localizedName, localized.caseInsensitiveCompare(normalized) == .orderedSame {
+            return true
+        }
+        if let bundleName = app.bundleURL?.deletingPathExtension().lastPathComponent,
+           bundleName.caseInsensitiveCompare(normalized) == .orderedSame {
+            return true
+        }
+        return false
+    }
+
+    private static func activateRunningApplication(_ app: NSRunningApplication, appURL: URL?) {
+        if app.isHidden {
+            app.unhide()
+        }
+        if #available(macOS 14.0, *) {
+            NSApp.yieldActivation(to: app)
+        }
+        app.activate(options: [.activateIgnoringOtherApps])
+
+        // Ask LaunchServices to activate as well so macOS reliably switches Spaces / brings it forward
+        if let appURL {
+            let config = NSWorkspace.OpenConfiguration()
+            config.activates = true
+            config.createsNewApplicationInstance = false
+            NSWorkspace.shared.openApplication(at: appURL, configuration: config, completionHandler: nil)
         }
     }
 
